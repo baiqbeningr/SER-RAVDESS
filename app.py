@@ -744,25 +744,24 @@ def explain_mfcc_feature(feat_name: str, importance_val: float, rank_num: int):
 # ----------------------------------------------------------
 @st.cache_resource
 def load_artifacts(path: str):
-    return joblib.load(path)
-
-
-def extract_audio_and_mfcc(audio_bytes: bytes, suffix: str, target_sr: int, n_mfcc: int):
-    """Membaca audio, memotong bagian hening (trim), dan mengekstrak MFCC (frame x 13)."""
-    with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
-        tmp.write(audio_bytes)
-        tmp_path = tmp.name
     try:
-        y_audio, sr = librosa.load(tmp_path, sr=target_sr)
-        y_trimmed, _ = librosa.effects.trim(y_audio, top_db=30)
-        if len(y_trimmed) == 0:
-            y_trimmed = y_audio
-        mfcc = librosa.feature.mfcc(y=y_trimmed, sr=sr, n_mfcc=n_mfcc).T.astype(np.float32)
-        return y_audio, y_trimmed, sr, mfcc
-    finally:
-        if os.path.exists(tmp_path):
-            os.remove(tmp_path)
-
+        return joblib.load(path)
+    except TypeError as exc:
+        if "__cinit__" not in str(exc) and "positional arguments" not in str(exc):
+            raise
+        with _TREE_LOAD_LOCK:
+            orig_tree = sk_tree.Tree
+            try:
+                sk_tree.Tree = _StubTree
+                art = joblib.load(path)
+            finally:
+                sk_tree.Tree = orig_tree
+        if isinstance(art, dict) and "rf_model" in art:
+            rf = art["rf_model"]
+            if hasattr(rf, "estimators_") and len(rf.estimators_) > 0:
+                if isinstance(rf.estimators_[0].tree_, _StubTree):
+                    art["rf_model"] = _CompatRandomForest(rf)
+        return art
 
 def ringkas_fitur_single(mfcc: np.ndarray, mean: np.ndarray, std: np.ndarray) -> np.ndarray:
     """Standarisasi & agregasi 4 statistik (mean, std, min, max) -> 52 fitur untuk Random Forest."""
